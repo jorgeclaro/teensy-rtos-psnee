@@ -28,11 +28,15 @@
 #define SUBQ_CAPTURE_TIMEOUT 2000                       // Timeout for SUBQ capture in microseconds (2000)
 #define SUBQ_PACKET_LENGTH 12                           // Length of SUBQ packets
 #define SUBQ_QUEUE_SIZE 1                               // Size of the SUBQ queue
-// Hit counter (opt-in, -DSCEX_HIT_COUNTER), as in upstream PsNee. Good SUBQ packets
-// add 1 and other packets subtract 1. At SCEX_HIT_TRIGGER the firmware injects once,
-// then the count restarts at SCEX_HIT_TRIGGER - SCEX_HIT_GAP, so the next
-// injection needs SCEX_HIT_GAP more good packets. Without the flag, injection
-// starts at the first good packet and repeats until SCEX_INJECTION_TIMEOUT.
+// Hit counter, as in upstream PsNee. Good SUBQ packets add 1 to a counter and
+// other packets subtract 1. At SCEX_HIT_TRIGGER the firmware injects once, then
+// the count restarts at SCEX_HIT_TRIGGER - SCEX_HIT_GAP, so the next injection
+// needs SCEX_HIT_GAP more good packets. It is the default. With
+// -DSCEX_NO_HIT_COUNTER injection starts at the first good packet and repeats
+// until SCEX_INJECTION_TIMEOUT.
+#if !defined(SCEX_NO_HIT_COUNTER) && !defined(SCEX_HIT_COUNTER)
+#define SCEX_HIT_COUNTER
+#endif
 #define SCEX_HIT_TRIGGER 10                             // Good packets before an injection (10; upstream says not above 11 on Japanese models)
 #define SCEX_HIT_GAP 5                                  // Good packets between injections (4 to 8, below the trigger)
 static_assert(SCEX_HIT_GAP < SCEX_HIT_TRIGGER, "SCEX_HIT_GAP must be below SCEX_HIT_TRIGGER");
