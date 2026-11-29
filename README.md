@@ -44,7 +44,7 @@ The BIOS points are different for the two BIOS patch methods:
 | Method | BIOS points | Teensy pins | 32-pin BIOS |
 | --- | --- | --- | --- |
 | Timed (default) | A18 and D2 | 4 and 5 | pin 31 and pin 15 |
-| AX pulse counting (`-DBIOS_PATCH_AX_COUNT`, off by default) | AX and DX | 4 and 5 | pin 5 and pin 13 for the BIOS V4.0 to V4.5 |
+| AX pulse counting (`-DBIOS_PATCH_AX_COUNT`, off by default) | AX and DX | 14 and 15 | pin 5 and pin 13 for the BIOS V4.0 to V4.5 |
 
 The board images show the AX and DX points. For the timed method use A18 and D2 instead, which are not marked in them.
 
@@ -87,7 +87,7 @@ The PAL BIOS patch has two methods:
 | `-DSCPH_3000` | SCPH-3000 |
 | `-DSCPH_1000` | SCPH-1000 |
 
-Pins: on the Teensy, pin 4 is AX, pin 5 is DX, and pin 10 is AY (SCPH-3000 and SCPH-1000 only). These go to other BIOS pins than A18 and D2 of the timed method. For the 32-pin BIOS V4.0 to V4.5 (SCPH-7000 to SCPH-102) the PsNee diagram shows AX on BIOS pin 5 and DX on BIOS pin 13. Check the diagram for your BIOS chip in the [PsNee wiki](https://github.com/kalymos/PsNee/wiki) before wiring.
+Pins: on the Teensy, pin 14 is AX, pin 15 is DX, and pin 16 is AY (SCPH-3000 and SCPH-1000 only). These go to other BIOS pins than A18 and D2 of the timed method. For the 32-pin BIOS V4.0 to V4.5 (SCPH-7000 to SCPH-102) the PsNee diagram shows AX on BIOS pin 5 and DX on BIOS pin 13. Check the diagram for your BIOS chip in the [PsNee wiki](https://github.com/kalymos/PsNee/wiki) before wiring.
 
 The numbers for each model come from PsNee, where the delays are cycles of a 16 MHz AVR. They are converted to the Teensy clock. PsNee's delay starts when its interrupt routine is entered, so this code adds an estimate of that entry time (`BIOS_ISR_OVERHEAD_CYCLES`, 20 AVR cycles). That estimate may need tuning on a real console.
 
