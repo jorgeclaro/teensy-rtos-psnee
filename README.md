@@ -30,6 +30,14 @@ Images from [PsNee](https://github.com/kalymos/PsNee/tree/master/images) (Unlice
 - [BIOS pinout, 32-pin](./images/BIOS-32pin-pinout.png)
 - [BIOS pinout, 40-pin](./images/BIOS-40pin-pinout.png)
 
+Older boards, PU-7 to PU-20 (the "Oldcrow" mode of this firmware, where WFCK is a steady gate and not a clock):
+
+- [PU-7](./images/PU-7-wiring.png): all SCPH-1000, and some early SCPH-1001, 1002, 3000, 3500
+- [PU-8, early](./images/PU-8-early-wiring.png) and [PU-8, late](./images/PU-8-late-wiring.png): most SCPH-1001, 1002, 3000, 3500, and all SCPH-5000 (the PsNee wiki shows how to tell early from late)
+- [PU-16](./images/PU-16-wiring.png): SCPH-5903
+- [PU-18](./images/PU-18-wiring.png): SCPH-5001, 5500 to 5503, 5552, and some early SCPH-7000 to 7003 and 7501
+- [PU-20](./images/PU-20-wiring.png): most SCPH-7000 to 7003
+
 The points SQCK, SUBQ, WFCK, DATA, VCC and GND in the board images are the same for both BIOS patch methods. On the Teensy, SQCK is pin 6, SUBQ is pin 7, DATA is pin 8 and WFCK is pin 9.
 
 The BIOS points are different for the two BIOS patch methods:
