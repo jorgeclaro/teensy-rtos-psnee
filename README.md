@@ -65,6 +65,12 @@ Universal mode takes longer than a single region, because it injects each region
 
 The region only sets which code is injected. It does not convert the video signal between PAL and NTSC.
 
+## Injection trigger
+
+By default the firmware works as [PsNee](https://github.com/kalymos/PsNee) does: good SUBQ packets add 1 to a counter and other packets subtract 1. At 10 the firmware injects once. Then the counter restarts at 5, so the next injection needs 5 more good packets. The numbers are `SCEX_HIT_TRIGGER` and `SCEX_HIT_GAP` in `src/main.cpp`.
+
+With `-DSCEX_NO_HIT_COUNTER` the firmware injects at the first good packet and repeats until 5 s after the last good one.
+
 ## BIOS patch
 
 The PAL BIOS patch has two methods:
