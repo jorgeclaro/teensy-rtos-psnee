@@ -21,6 +21,26 @@ Includes PSOne PAL BIOS Patch
 
 - [PsNee Installation Guide](./images/PsNee-modchip-installation-guide.pdf)
 
+## Wiring diagrams
+
+Images from [PsNee](https://github.com/kalymos/PsNee/tree/master/images) (Unlicense). The PsNee wiki has diagrams for other boards: [PsNee wiki](https://github.com/kalymos/PsNee/wiki).
+
+- [PSone, PM-41 board](./images/PM-41-wiring.png)
+- [PSone, PM-41 (2) board](./images/PM-41-2-wiring.png)
+- [BIOS pinout, 32-pin](./images/BIOS-32pin-pinout.png)
+- [BIOS pinout, 40-pin](./images/BIOS-40pin-pinout.png)
+
+The points SQCK, SUBQ, WFCK, DATA, VCC and GND in the board images are the same for both BIOS patch methods. On the Teensy, SQCK is pin 6, SUBQ is pin 7, DATA is pin 8 and WFCK is pin 9.
+
+The BIOS points are different for the two BIOS patch methods:
+
+| Method | BIOS points | Teensy pins | 32-pin BIOS |
+| --- | --- | --- | --- |
+| Timed (default) | A18 and D2 | 4 and 5 | pin 31 and pin 15 |
+| AX pulse counting (the newer PsNee method, not in this firmware by default) | AX and DX | 4 and 5 | pin 5 and pin 13 for the BIOS V4.0 to V4.5 |
+
+The board images show the AX and DX points. For the timed method use A18 and D2 instead, which are not marked in them.
+
 ## Region
 
 By default the firmware injects all three regions (SCEE, SCEA and SCEI), one after the other. To inject one region only, add one flag to `build_flags` of your environment in `platformio.ini`:
