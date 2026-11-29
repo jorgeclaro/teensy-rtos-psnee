@@ -303,8 +303,11 @@ void captureSUBQPackets(byte *scbuf_ptr) {
                 TickType_t timeoutTicks = SUBQ_CAPTURE_TIMEOUT / (1000000 / configTICK_RATE_HZ);
                 
                 if ((xTaskGetTickCount() - now) > timeoutTicks) {
-                    // Reset SUBQ packet stream
+                    // Idle gap: the next clock edge starts a new packet. Restart at
+                    // byte 0, bit 0. Keeping the old bit position would shift every
+                    // byte of the packet by that many bits.
                     scpos = 0;
+                    bitpos = 0;
                     bitbuf = 0;
                     now = xTaskGetTickCount();
                     continue;
