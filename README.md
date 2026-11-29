@@ -44,7 +44,7 @@ The BIOS points are different for the two BIOS patch methods:
 | Method | BIOS points | Teensy pins | 32-pin BIOS |
 | --- | --- | --- | --- |
 | Timed (default) | A18 and D2 | 4 and 5 | pin 31 and pin 15 |
-| AX pulse counting (the newer PsNee method, not in this firmware by default) | AX and DX | 4 and 5 | pin 5 and pin 13 for the BIOS V4.0 to V4.5 |
+| AX pulse counting (`-DBIOS_PATCH_AX_COUNT`, off by default) | AX and DX | 4 and 5 | pin 5 and pin 13 for the BIOS V4.0 to V4.5 |
 
 The board images show the AX and DX points. For the timed method use A18 and D2 instead, which are not marked in them.
 
