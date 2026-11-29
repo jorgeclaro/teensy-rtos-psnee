@@ -10,6 +10,11 @@
 // Pin definitions
 #define BIOS_A18 4      // connect to PSOne BIOS A18 (pin 31 on that chip)
 #define BIOS_D2  5      // connect to PSOne BIOS D2 (pin 15 on that chip)
+// BIOS patch by AX pulse counting (opt-in, -DBIOS_PATCH_AX_COUNT). These Teensy
+// pins go to BIOS pins that are NOT the A18 and D2 pins above (see README).
+#define BIOS_AX 4       // AX line of upstream PsNee
+#define BIOS_DX 5       // DX line of upstream PsNee
+#define BIOS_AY 10      // second address line, only for SCPH-1000 and SCPH-3000
 #define SQCK 6          // connect to PSX HC-05 SQCK pin 26 (PU-7 and early PU-8 Mechacons: pin 41)
 #define SUBQ 7          // connect to PSX HC-05 SUBQ pin 24 (PU-7 and early PU-8 Mechacons: pin 39)  
 #define DATA 8          // connect to point 6 in old modchip diagrams
@@ -164,7 +169,7 @@ bool readBit(int index, const unsigned char *ByteSet) {
     return (0 != (bits & mask));
 }
 
-void patchBios() {
+[[maybe_unused]] static void patchBiosTimed() {
     sendRTOSMsg("Starting PAL BIOS patch");
 
     digitalWriteFast(arduino::LED_BUILTIN, arduino::HIGH);
@@ -220,6 +225,250 @@ void patchBios() {
     pinMode(BIOS_D2, arduino::INPUT);
     digitalWriteFast(arduino::LED_BUILTIN, arduino::LOW);
     sendRTOSMsg("Completed PAL BIOS patch");
+}
+
+#ifdef BIOS_PATCH_AX_COUNT
+// ---------------------------------------------------------------------------
+// BIOS patch by AX pulse counting (method of upstream PsNee). Opt-in with
+// -DBIOS_PATCH_AX_COUNT. Not verified on hardware. Models other than SCPH-102
+// use upstream's numbers.
+//
+// AX, DX and AY are the lines named in the upstream PsNee wiring diagrams. They
+// are different BIOS pins from A18 and D2 of the timed method. For the 32-pin
+// BIOS V4.0 to V4.5 (SCPH-7000 to SCPH-102) the diagram shows AX on BIOS pin 5
+// and DX on BIOS pin 13. Check the diagram of your BIOS chip before wiring.
+//
+// The patch waits for silent windows on AX, counts AX pulses, and on the last
+// pulse forces DX for a very short time. Upstream's delays are cycles of a
+// 16 MHz AVR; they are converted to the CPU clock here.
+// ---------------------------------------------------------------------------
+
+// Model: pick one with a build flag. Default SCPH-102 (PAL PSone).
+//   -DSCPH_100  -DSCPH_102  -DSCPH_7000_7500_9000  -DSCPH_3500_5000_5500
+//   -DSCPH_3000 -DSCPH_1000
+#if defined(SCPH_100) || defined(SCPH_102) || defined(SCPH_7000_7500_9000) || \
+    defined(SCPH_3500_5000_5500) || defined(SCPH_3000) || defined(SCPH_1000)
+#else
+#define SCPH_102
+#endif
+
+// Silence windows are loop counts upstream (about 3 AVR cycles per count).
+// Here they are in microseconds: 1500 counts = 281 us, 32000 counts = 6000 us.
+#if defined(SCPH_100) || defined(SCPH_102)
+#define BIOS_SILENCE_US 281
+#define BIOS_CONFIRMS 8
+#define BIOS_PULSES 47
+#define BIOS_OFFSET_CYCLES 47
+#define BIOS_OVERRIDE_CYCLES 3
+#elif defined(SCPH_7000_7500_9000)
+#define BIOS_SILENCE_US 281
+#define BIOS_CONFIRMS 1
+#define BIOS_PULSES 15
+#define BIOS_OFFSET_CYCLES 47
+#define BIOS_OVERRIDE_CYCLES 3
+#elif defined(SCPH_3500_5000_5500)
+#define BIOS_SILENCE_US 6000
+#define BIOS_CONFIRMS 1
+#define BIOS_PULSES 84
+#define BIOS_OFFSET_CYCLES 47
+#define BIOS_OVERRIDE_CYCLES 3
+#elif defined(SCPH_3000)
+#define BIOS_TWO_PHASE
+#define BIOS_SILENCE_US 281
+#define BIOS_CONFIRMS 9
+#define BIOS_PULSES 59
+#define BIOS_OFFSET_CYCLES 45
+#define BIOS_OVERRIDE_CYCLES 3
+#define BIOS_CONFIRMS_2 206
+#define BIOS_PULSES_2 42
+#define BIOS_OFFSET_2_CYCLES 48
+#define BIOS_OVERRIDE_2_CYCLES 3
+#elif defined(SCPH_1000)
+#define BIOS_TWO_PHASE
+#define BIOS_SILENCE_US 281
+#define BIOS_CONFIRMS 9
+#define BIOS_PULSES 91
+#define BIOS_OFFSET_CYCLES 45
+#define BIOS_OVERRIDE_CYCLES 3
+#define BIOS_CONFIRMS_2 222
+#define BIOS_PULSES_2 70
+#define BIOS_OFFSET_2_CYCLES 48
+#define BIOS_OVERRIDE_2_CYCLES 3
+#endif
+
+// Upstream's delay starts when its interrupt routine is entered, so the real
+// delay from the pulse edge is longer by the routine's entry time. This is an
+// ESTIMATE in AVR cycles and may need tuning on the real console.
+#ifndef BIOS_ISR_OVERHEAD_CYCLES
+#define BIOS_ISR_OVERHEAD_CYCLES 20
+#endif
+
+#define BIOS_PHASE_TIMEOUT_MS 1000      // each wait for AX activity (ms)
+#define BIOS_LAST_PULSE_TIMEOUT_US 5000 // last pulse, with interrupts off (us)
+
+static_assert(BIOS_DX == 5, "the fast DX switch below is written for pin 5");
+
+static inline uint32_t biosAvrToCpuCycles(uint32_t avrCycles) {
+    return (uint32_t)(((uint64_t)avrCycles * F_CPU) / 16000000ULL);
+}
+
+static inline void biosDxOutput() { CORE_PIN5_DDRREG |= CORE_PIN5_BITMASK; }
+static inline void biosDxInput() { CORE_PIN5_DDRREG &= ~CORE_PIN5_BITMASK; }
+
+// Wait until the pin reaches the level. False if it takes longer than the timeout.
+template <uint8_t PIN>
+static bool biosWaitPin(bool level, uint32_t timeoutCycles) {
+    uint32_t start = ARM_DWT_CYCCNT;
+    while ((digitalReadFast(PIN) != 0) != level) {
+        if ((ARM_DWT_CYCCNT - start) > timeoutCycles) {
+            return false;
+        }
+    }
+    return true;
+}
+
+// Wait for one pulse edge. The pin must leave the target level first, so one
+// call counts one pulse.
+template <uint8_t PIN>
+static bool biosWaitEdge(bool rising, uint32_t timeoutCycles) {
+    return biosWaitPin<PIN>(!rising, timeoutCycles) && biosWaitPin<PIN>(rising, timeoutCycles);
+}
+
+// Count silent windows on AX. A pulse restarts the current window but keeps
+// the windows already counted, as upstream does.
+static bool biosSilence(uint16_t confirms, uint32_t timeoutCycles) {
+    const uint32_t silenceCycles = (F_CPU / 1000000UL) * BIOS_SILENCE_US;
+    uint16_t seen = 0;
+    uint32_t begin = ARM_DWT_CYCCNT;
+    uint32_t window = begin;
+
+    while (seen < confirms) {
+        if ((ARM_DWT_CYCCNT - begin) > timeoutCycles) {
+            return false;
+        }
+        if (digitalReadFast(BIOS_AX)) {
+            if (!biosWaitPin<BIOS_AX>(false, timeoutCycles)) {
+                return false;
+            }
+            window = ARM_DWT_CYCCNT;
+        } else if ((ARM_DWT_CYCCNT - window) >= silenceCycles) {
+            seen++;
+            window = ARM_DWT_CYCCNT;
+        }
+    }
+    return true;
+}
+
+// Force DX for a very short time. Call with interrupts off, right after the
+// last pulse edge. delayCycles and holdCycles are CPU cycles.
+static void biosOverrideDx(uint32_t delayCycles, uint32_t holdCycles, bool high) {
+    uint32_t start = ARM_DWT_CYCCNT;
+    while ((ARM_DWT_CYCCNT - start) < delayCycles) {
+    }
+    digitalWriteFast(BIOS_DX, high ? arduino::HIGH : arduino::LOW);
+    biosDxOutput();
+    uint32_t hold = ARM_DWT_CYCCNT;
+    while ((ARM_DWT_CYCCNT - hold) < holdCycles) {
+    }
+    digitalWriteFast(BIOS_DX, arduino::LOW);
+    biosDxInput();
+}
+
+// Count `pulses` edges on the pin, then override DX on the last one.
+template <uint8_t PIN>
+static bool biosCountAndOverride(uint8_t pulses, bool rising, uint32_t offsetCycles,
+                                 uint32_t overrideCycles, bool high, uint32_t timeoutCycles) {
+    for (uint8_t i = 1; i < pulses; i++) {
+        if (!biosWaitEdge<PIN>(rising, timeoutCycles)) {
+            return false;
+        }
+    }
+
+    // The last pulse is timed to the cycle: no interrupt may disturb it.
+    __disable_irq();
+    bool got = biosWaitEdge<PIN>(rising, (F_CPU / 1000000UL) * BIOS_LAST_PULSE_TIMEOUT_US);
+    if (got) {
+        biosOverrideDx(biosAvrToCpuCycles(offsetCycles + BIOS_ISR_OVERHEAD_CYCLES),
+                       biosAvrToCpuCycles(overrideCycles), high);
+    }
+    __enable_irq();
+    return got;
+}
+
+static void patchBiosAxCount() {
+    sendRTOSMsg("Starting BIOS patch (AX pulse counting)");
+
+    digitalWriteFast(arduino::LED_BUILTIN, arduino::HIGH);
+    pinMode(BIOS_AX, arduino::INPUT);
+    pinMode(BIOS_DX, arduino::INPUT);
+#ifdef BIOS_TWO_PHASE
+    pinMode(BIOS_AY, arduino::INPUT);
+#endif
+
+    const uint32_t msCycles = F_CPU / 1000UL;
+    const uint32_t phaseTimeout = msCycles * BIOS_PHASE_TIMEOUT_MS;
+    bool patched = false;
+
+    // Do not let other tasks interrupt the waiting.
+    UBaseType_t oldPriority = uxTaskPriorityGet(NULL);
+    vTaskPrioritySet(NULL, configMAX_PRIORITIES - 1);
+
+    do {
+        // Align to a pulse of AX.
+        if (!biosWaitEdge<BIOS_AX>(true, msCycles * BIOS_PATCH_TIMEOUT)) {
+            sendRTOSMsg("AX: no pulse, patch skipped");
+            break;
+        }
+
+        if (!biosSilence(BIOS_CONFIRMS, phaseTimeout)) {
+            sendRTOSMsg("AX: silent windows not found, patch skipped");
+            break;
+        }
+
+#ifdef BIOS_TWO_PHASE
+        // Upstream pre-sets DX high for the first override of these models.
+        if (!biosCountAndOverride<BIOS_AX>(BIOS_PULSES, true, BIOS_OFFSET_CYCLES,
+                                            BIOS_OVERRIDE_CYCLES, true, phaseTimeout)) {
+            sendRTOSMsg("AX: pulses not counted, patch skipped");
+            break;
+        }
+
+        if (!biosSilence(BIOS_CONFIRMS_2, phaseTimeout)) {
+            sendRTOSMsg("AX: second silent windows not found");
+            break;
+        }
+
+        if (!biosCountAndOverride<BIOS_AY>(BIOS_PULSES_2, false, BIOS_OFFSET_2_CYCLES,
+                                           BIOS_OVERRIDE_2_CYCLES, false, phaseTimeout)) {
+            sendRTOSMsg("AY: pulses not counted");
+            break;
+        }
+#else
+        if (!biosCountAndOverride<BIOS_AX>(BIOS_PULSES, true, BIOS_OFFSET_CYCLES,
+                                            BIOS_OVERRIDE_CYCLES, false, phaseTimeout)) {
+            sendRTOSMsg("AX: pulses not counted, patch skipped");
+            break;
+        }
+#endif
+        patched = true;
+    } while (false);
+
+    vTaskPrioritySet(NULL, oldPriority);
+
+    pinMode(BIOS_AX, arduino::INPUT);
+    pinMode(BIOS_DX, arduino::INPUT);
+    digitalWriteFast(arduino::LED_BUILTIN, arduino::LOW);
+    sendRTOSMsg(patched ? "BIOS patched" : "Failed to patch BIOS");
+    sendRTOSMsg("Completed PAL BIOS patch");
+}
+#endif  // BIOS_PATCH_AX_COUNT
+
+void patchBios() {
+#ifdef BIOS_PATCH_AX_COUNT
+    patchBiosAxCount();
+#else
+    patchBiosTimed();
+#endif
 }
 
 void checkPower(unsigned int sqck_highs) {
@@ -590,6 +839,127 @@ static void ThreadPu22mode(void*) {
     }
 }
 
+#ifdef BIOS_PATCH_TRACE
+// ---------------------------------------------------------------------------
+// BIOS patch trace (-DBIOS_PATCH_TRACE). Read only: it never drives any pin.
+// From the start of the scheduler it records every edge of AX (BIOS_AX) for
+// BIOS_TRACE_MS, then prints a summary: the lengths of the quiet gaps (to set
+// the silence windows) and the bursts of pulses (to check the pulse counts).
+// While it records, it runs above the other tasks, so the disc may not boot.
+// ---------------------------------------------------------------------------
+#ifndef BIOS_TRACE_MS
+#define BIOS_TRACE_MS 2500
+#endif
+#define BIOS_TRACE_MAX_EDGES 4096
+#define BIOS_TRACE_BURST_GAP_US 200  // a gap this long starts a new burst
+#define BIOS_TRACE_MAX_BURSTS 50
+
+static_assert((uint64_t)(F_CPU / 1000UL) * BIOS_TRACE_MS < 0x80000000ULL, "BIOS_TRACE_MS is too long");
+
+// Bit 31 is the level after the edge; the other bits are CPU cycles since the start.
+static uint32_t biosTraceEdges[BIOS_TRACE_MAX_EDGES];
+
+static void ThreadBiosTrace(void*) {
+    pinMode(BIOS_AX, arduino::INPUT);
+
+    const uint32_t cyclesPerUs = F_CPU / 1000000UL;
+    const uint32_t windowCycles = (F_CPU / 1000UL) * BIOS_TRACE_MS;
+    uint32_t count = 0;
+    uint32_t overflow = 0;
+    bool last = digitalReadFast(BIOS_AX) != 0;
+    const bool initial = last;
+    const uint32_t start = ARM_DWT_CYCCNT;
+
+    for (;;) {
+        uint32_t elapsed = ARM_DWT_CYCCNT - start;
+        if (elapsed >= windowCycles) {
+            break;
+        }
+        bool now = digitalReadFast(BIOS_AX) != 0;
+        if (now != last) {
+            if (count < BIOS_TRACE_MAX_EDGES) {
+                biosTraceEdges[count++] = elapsed | (now ? 0x80000000UL : 0);
+            } else {
+                overflow++;
+            }
+            last = now;
+        }
+    }
+
+    char msg[LOGGER_MSG_MAX_SIZE];
+    uint32_t printed = 0;
+    auto say = [&]() {
+        sendRTOSMsg(msg);
+        if (++printed % 16 == 0) {
+            vTaskDelay(pdMS_TO_TICKS(20));  // let the logger drain its queue
+        }
+    };
+
+    snprintf(msg, sizeof(msg), "AX trace: %u ms, %lu edges, %lu lost, start level %d",
+             (unsigned)BIOS_TRACE_MS, (unsigned long)count, (unsigned long)overflow, initial ? 1 : 0);
+    say();
+
+    // Quiet gaps: time from a falling edge to the next rising edge.
+    static const uint32_t binUs[] = {5, 20, 100, 281, 515, 1000, 5000};
+    uint32_t bins[8] = {0};
+    for (uint32_t i = 0; i + 1 < count; i++) {
+        bool level = (biosTraceEdges[i] & 0x80000000UL) != 0;
+        bool nextLevel = (biosTraceEdges[i + 1] & 0x80000000UL) != 0;
+        if (!level && nextLevel) {
+            uint32_t us = ((biosTraceEdges[i + 1] & 0x7FFFFFFFUL) - (biosTraceEdges[i] & 0x7FFFFFFFUL)) / cyclesPerUs;
+            uint32_t b = 0;
+            while (b < 7 && us >= binUs[b]) {
+                b++;
+            }
+            bins[b]++;
+        }
+    }
+    snprintf(msg, sizeof(msg), "low gaps us: <5:%lu <20:%lu <100:%lu <281:%lu <515:%lu",
+             (unsigned long)bins[0], (unsigned long)bins[1], (unsigned long)bins[2],
+             (unsigned long)bins[3], (unsigned long)bins[4]);
+    say();
+    snprintf(msg, sizeof(msg), "low gaps us: <1000:%lu <5000:%lu >=5000:%lu",
+             (unsigned long)bins[5], (unsigned long)bins[6], (unsigned long)bins[7]);
+    say();
+
+    // Bursts of pulses, separated by gaps of at least BIOS_TRACE_BURST_GAP_US.
+    uint32_t burst = 0;
+    uint32_t i = 0;
+    uint32_t prevEnd = 0;
+    while (i < count && burst < BIOS_TRACE_MAX_BURSTS) {
+        uint32_t first = i;
+        uint32_t rises = 0;
+        uint32_t lastEdge = biosTraceEdges[i] & 0x7FFFFFFFUL;
+        while (i < count) {
+            uint32_t t = biosTraceEdges[i] & 0x7FFFFFFFUL;
+            if (i > first && (t - lastEdge) / cyclesPerUs >= BIOS_TRACE_BURST_GAP_US) {
+                break;
+            }
+            if (biosTraceEdges[i] & 0x80000000UL) {
+                rises++;
+            }
+            lastEdge = t;
+            i++;
+        }
+        uint32_t begin = biosTraceEdges[first] & 0x7FFFFFFFUL;
+        snprintf(msg, sizeof(msg), "burst %lu: t=%lu.%03lu ms rises=%lu dur=%lu us gap=%lu us",
+                 (unsigned long)burst,
+                 (unsigned long)(begin / cyclesPerUs / 1000), (unsigned long)((begin / cyclesPerUs) % 1000),
+                 (unsigned long)rises, (unsigned long)((lastEdge - begin) / cyclesPerUs),
+                 (unsigned long)((begin - prevEnd) / cyclesPerUs));
+        say();
+        prevEnd = lastEdge;
+        burst++;
+    }
+    if (i < count) {
+        sendRTOSMsg("AX trace: more bursts not shown");
+    }
+    sendRTOSMsg("AX trace done");
+
+    vTaskDelete(NULL);
+}
+#endif  // BIOS_PATCH_TRACE
+
 static void ThreadPalBiosPatch(void*) {
    for (;;) {
         xSemaphoreTake(patchBiosSem, portMAX_DELAY);
@@ -780,6 +1150,9 @@ FLASHMEM __attribute__((noinline)) void setup() {
 
     if (DEBUG) {
         checkTaskCreation(xTaskCreate(ThreadLogger, "logger", 512, NULL, 1, &tLoggerHandler));
+#ifdef BIOS_PATCH_TRACE
+        checkTaskCreation(xTaskCreate(ThreadBiosTrace, "trace", 768, NULL, configMAX_PRIORITIES - 1, NULL));
+#endif
         // Optional debug tasks, enabled with build flags (see platformio.ini).
 #ifdef DEBUG_HEX_SUBQ
         checkTaskCreation(xTaskCreate(ThreadPrintHexSUBQPackets, "hex", 256, NULL, 1, &tPrintHexSUBQPacketsHandler));
