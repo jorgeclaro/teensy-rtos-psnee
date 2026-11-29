@@ -28,6 +28,14 @@
 #define SUBQ_CAPTURE_TIMEOUT 2000                       // Timeout for SUBQ capture in microseconds (2000)
 #define SUBQ_PACKET_LENGTH 12                           // Length of SUBQ packets
 #define SUBQ_QUEUE_SIZE 1                               // Size of the SUBQ queue
+// Hit counter (opt-in, -DSCEX_HIT_COUNTER), as in upstream PsNee. Good SUBQ packets
+// add 1 and other packets subtract 1. At SCEX_HIT_TRIGGER the firmware injects once,
+// then the count restarts at SCEX_HIT_TRIGGER - SCEX_HIT_GAP, so the next
+// injection needs SCEX_HIT_GAP more good packets. Without the flag, injection
+// starts at the first good packet and repeats until SCEX_INJECTION_TIMEOUT.
+#define SCEX_HIT_TRIGGER 10                             // Good packets before an injection (10; upstream says not above 11 on Japanese models)
+#define SCEX_HIT_GAP 5                                  // Good packets between injections (4 to 8, below the trigger)
+static_assert(SCEX_HIT_GAP < SCEX_HIT_TRIGGER, "SCEX_HIT_GAP must be below SCEX_HIT_TRIGGER");
 #define SCEX_INJECTION_TIMEOUT 5000                     // Timeout for SCEX injection in milliseconds (5000)
 #define SCEX_INJECTION_BITS_DELAY 4000                  // Bit delay for SCEX injection (3950 ~ 4100 microseconds)
 #define SCEX_INJECTION_LOOP_DELAY_PU22 90               // Loop delay for PU-22+ in milliseconds (80 ~ 100)
@@ -77,7 +85,15 @@ QueueHandle_t powerQueue;
 // "Injection is currently allowed". Written only by the wobble task and read
 // only by the scex task, so a plain volatile flag is enough. The wobble task
 // sets it BEFORE it notifies the scex task. Starts false.
+#ifdef SCEX_HIT_COUNTER
+// Hit counter mode: the wobble task sets scexBusy before it notifies the scex
+// task, and the scex task clears it after the pass. scexPassDone tells the
+// wobble task to restart its count at the gap value.
+static volatile boolean scexBusy = false;
+static volatile boolean scexPassDone = false;
+#else
 static volatile boolean scexAllowed = false;
+#endif
 
 // Cycle counter value taken when the wobble task notifies the scex task.
 // Used only to measure the wake-up latency (see ThreadInjectSCEX).
@@ -992,13 +1008,50 @@ static void ThreadCheckSUBQWobleArea(void*) {
     byte scbuf[SUBQ_PACKET_LENGTH] = { 0 };
     byte *scbuf_ptr = scbuf;
     SUBQDriveDataPoint p;
+#ifdef SCEX_HIT_COUNTER
+    uint8_t hits = 0;
+#else
     boolean scexAllow = false;
     TickType_t lastAllowTime = 0;
+#endif
 
     for (;;) {
         xQueueReceive(subqRawDataQueue, &scbuf, portMAX_DELAY);
+#ifndef SCEX_HIT_COUNTER
         boolean wasAllowed = scexAllow;
+#endif
         p = parseSUBQPacket(scbuf_ptr);
+
+#ifdef SCEX_HIT_COUNTER
+        if (scexPassDone) {
+            scexPassDone = false;
+            hits = SCEX_HIT_TRIGGER - SCEX_HIT_GAP;
+        }
+
+        // While a pass runs, packets are not counted (upstream cannot read them
+        // either while it injects).
+        if (!scexBusy) {
+            // The first hit needs the TOC or track 01 pattern. Later hits only
+            // need a valid sector, as long as the count is above 0.
+            boolean hit = p.isGameDisk || (hits > 0 && p.checkingWobble);
+            if (hit) {
+                if (hits < 255) {
+                    hits++;
+                }
+            } else if (hits > 0) {
+                hits--;
+            }
+
+            if (hits >= SCEX_HIT_TRIGGER) {
+                scexBusy = true;
+                sendRTOSMsg("SCEX inj trigger");
+                scexNotifyCycles = ARM_DWT_CYCCNT;
+                xTaskNotifyGive(tInjectSCEXHandler);
+            }
+        }
+
+        xQueueOverwrite(subqDriveDataQueue, &p);
+#else
 
         if (p.isGameDisk || p.checkingWobble) {
             scexAllow = true;
@@ -1018,9 +1071,29 @@ static void ThreadCheckSUBQWobleArea(void*) {
             scexNotifyCycles = ARM_DWT_CYCCNT;
             xTaskNotifyGive(tInjectSCEXHandler);
         }
+#endif
     }
 }
 
+#ifdef SCEX_HIT_COUNTER
+// One injection pass for each trigger of the wobble task.
+static void ThreadInjectSCEX(void*) {
+    for (;;) {
+        ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
+        uint32_t wakeCycles = ARM_DWT_CYCCNT - scexNotifyCycles;
+
+        injectSCEXLoop();
+
+        // Logged after the pass so it cannot delay the injection itself.
+        char msg[40];
+        snprintf(msg, sizeof(msg), "wake latency: %lu cycles", (unsigned long)wakeCycles);
+        sendRTOSMsg(msg);
+
+        scexPassDone = true;
+        scexBusy = false;
+    }
+}
+#else
 static void ThreadInjectSCEX(void*) {
     uint32_t wakeCycles = 0;
     boolean haveLatency = false;
@@ -1054,6 +1127,7 @@ static void ThreadInjectSCEX(void*) {
         }
     }
 }
+#endif  // SCEX_HIT_COUNTER
 
 [[maybe_unused]] static void ThreadStats(void*) {
    for (;;) {
