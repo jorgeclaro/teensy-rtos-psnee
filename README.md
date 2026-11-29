@@ -43,7 +43,7 @@ The region only sets which code is injected. It does not convert the video signa
 The PAL BIOS patch has two methods:
 
 - **Timed** (default): waits for a pulse on BIOS A18, then uses fixed delays.
-- **AX pulse counting**: the method of [PsNee](https://github.com/kalymos/PsNee). It waits for silent windows on AX (BIOS A18), counts AX pulses, and forces DX (BIOS D2) for a very short time on the last pulse. Add `-DBIOS_PATCH_AX_COUNT` and one model flag to `build_flags` in `platformio.ini`.
+- **AX pulse counting**: the method of [PsNee](https://github.com/kalymos/PsNee). It waits for silent windows on AX, counts AX pulses, and forces DX for a very short time on the last pulse. It uses other BIOS pins than the timed method. Add `-DBIOS_PATCH_AX_COUNT` and one model flag to `build_flags` in `platformio.ini`.
 
 | Model flag | Console |
 | --- | --- |
@@ -54,11 +54,11 @@ The PAL BIOS patch has two methods:
 | `-DSCPH_3000` | SCPH-3000 |
 | `-DSCPH_1000` | SCPH-1000 |
 
-Pins: AX is pin 4 (`BIOS_A18`), DX is pin 5 (`BIOS_D2`). SCPH-3000 and SCPH-1000 also use AY on pin 10, which is not wired in the other models.
+Pins: on the Teensy, pin 4 is AX, pin 5 is DX, and pin 10 is AY (SCPH-3000 and SCPH-1000 only). These go to other BIOS pins than A18 and D2 of the timed method. For the 32-pin BIOS V4.0 to V4.5 (SCPH-7000 to SCPH-102) the PsNee diagram shows AX on BIOS pin 5 and DX on BIOS pin 13. Check the diagram for your BIOS chip in the [PsNee wiki](https://github.com/kalymos/PsNee/wiki) before wiring.
 
 The numbers for each model come from PsNee, where the delays are cycles of a 16 MHz AVR. They are converted to the Teensy clock. PsNee's delay starts when its interrupt routine is entered, so this code adds an estimate of that entry time (`BIOS_ISR_OVERHEAD_CYCLES`, 20 AVR cycles). That estimate may need tuning on a real console.
 
-Only SCPH-102 is a target of testing. The other models are not tested.
+This method is not verified on hardware. `-DBIOS_PATCH_TRACE` is a read-only helper: it records the AX edges from boot for 2.5 s and prints the quiet gaps and pulse bursts, to check the wiring and tune the timing. The disc may not boot while it records.
 
 ## References
 
