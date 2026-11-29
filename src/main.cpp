@@ -12,9 +12,9 @@
 #define BIOS_D2  5      // connect to PSOne BIOS D2 (pin 15 on that chip)
 // BIOS patch by AX pulse counting (opt-in, -DBIOS_PATCH_AX_COUNT). These Teensy
 // pins go to BIOS pins that are NOT the A18 and D2 pins above (see README).
-#define BIOS_AX 4       // AX line of upstream PsNee
-#define BIOS_DX 5       // DX line of upstream PsNee
-#define BIOS_AY 10      // second address line, only for SCPH-1000 and SCPH-3000
+#define BIOS_AX 14      // AX line of upstream PsNee
+#define BIOS_DX 15      // DX line of upstream PsNee
+#define BIOS_AY 16      // second address line, only for SCPH-1000 and SCPH-3000
 #define SQCK 6          // connect to PSX HC-05 SQCK pin 26 (PU-7 and early PU-8 Mechacons: pin 41)
 #define SUBQ 7          // connect to PSX HC-05 SUBQ pin 24 (PU-7 and early PU-8 Mechacons: pin 39)  
 #define DATA 8          // connect to point 6 in old modchip diagrams
@@ -326,14 +326,19 @@ bool readBit(int index, const unsigned char *ByteSet) {
 #define BIOS_PHASE_TIMEOUT_MS 1000      // each wait for AX activity (ms)
 #define BIOS_LAST_PULSE_TIMEOUT_US 5000 // last pulse, with interrupts off (us)
 
-static_assert(BIOS_DX == 5, "the fast DX switch below is written for pin 5");
+// The fast DX switch needs the register name of the pin, so it is built from
+// BIOS_DX with the preprocessor. Change BIOS_DX at the top and this follows.
+#define BIOS_CAT_(a, b, c) a##b##c
+#define BIOS_CORE_PIN(pin, suffix) BIOS_CAT_(CORE_PIN, pin, suffix)
+#define BIOS_DX_DDRREG BIOS_CORE_PIN(BIOS_DX, _DDRREG)
+#define BIOS_DX_BITMASK BIOS_CORE_PIN(BIOS_DX, _BITMASK)
 
 static inline uint32_t biosAvrToCpuCycles(uint32_t avrCycles) {
     return (uint32_t)(((uint64_t)avrCycles * F_CPU) / 16000000ULL);
 }
 
-static inline void biosDxOutput() { CORE_PIN5_DDRREG |= CORE_PIN5_BITMASK; }
-static inline void biosDxInput() { CORE_PIN5_DDRREG &= ~CORE_PIN5_BITMASK; }
+static inline void biosDxOutput() { BIOS_DX_DDRREG |= BIOS_DX_BITMASK; }
+static inline void biosDxInput() { BIOS_DX_DDRREG &= ~BIOS_DX_BITMASK; }
 
 // Wait until the pin reaches the level. False if it takes longer than the timeout.
 template <uint8_t PIN>
