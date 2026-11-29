@@ -21,6 +21,23 @@ Includes PSOne PAL BIOS Patch
 
 - [PsNee Installation Guide](./images/PsNee-modchip-installation-guide.pdf)
 
+## Region
+
+By default the firmware injects all three regions (SCEE, SCEA and SCEI), one after the other. To inject one region only, add one flag to `build_flags` of your environment in `platformio.ini`:
+
+| Flag | Region |
+| --- | --- |
+| *(none)* | universal: all three, one after the other |
+| `-DSCEX_PAL` | PAL (SCEE) |
+| `-DSCEX_NTSC_U` | NTSC-U (SCEA) |
+| `-DSCEX_NTSC_J` | NTSC-J (SCEI) |
+
+For example: `build_flags = -Wformat=1 -DUSB_SERIAL -DTEENSY_OPT_FASTER_LTO -DSCEX_PAL`
+
+Universal mode takes longer than a single region, because it injects each region in turn.
+
+The region only sets which code is injected. It does not convert the video signal between PAL and NTSC.
+
 ## References
 
 - [PsNee](https://github.com/kalymos/PsNee)

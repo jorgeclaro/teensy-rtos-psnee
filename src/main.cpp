@@ -45,8 +45,21 @@ static const unsigned char SCEEData[] = {0b01011001, 0b11001001, 0b01001011, 0b0
 static const unsigned char SCEAData[] = {0b01011001, 0b11001001, 0b01001011, 0b01011101, 0b11111010, 0b00000010};
 static const unsigned char SCEIData[] = {0b01011001, 0b11001001, 0b01001011, 0b01011101, 0b11011010, 0b00000010};
 
-// Specified target region
-static const char region = 'e';
+// Target region. Default is universal: all three regions, one after the other.
+// Pick one region with a build flag:
+//   -DSCEX_PAL         PAL (SCEE)
+//   -DSCEX_NTSC_U      NTSC-U (SCEA)
+//   -DSCEX_NTSC_J      NTSC-J (SCEI)
+#if defined(SCEX_PAL)
+#define SCEX_REGION 'e'
+#elif defined(SCEX_NTSC_U)
+#define SCEX_REGION 'a'
+#elif defined(SCEX_NTSC_J)
+#define SCEX_REGION 'i'
+#else
+#define SCEX_REGION 'u'
+#endif
+static const char region = SCEX_REGION;
 
 QueueHandle_t loggerQueue;
 QueueHandle_t scqkwfckDriveDataQueue;
@@ -389,13 +402,31 @@ void injectSCEXLoop() {
         sendRTOSMsg("Assuming Oldcrow");
     }
 
+    // Universal mode injects every region in turn, with the same silence
+    // between them. A single region keeps the original timing exactly.
+    const unsigned char *targets[3] = {SCEEData, SCEAData, SCEIData};
+    size_t targetCount = 3;
+    if (region == 'e') {
+        targets[0] = SCEEData;
+        targetCount = 1;
+    } else if (region == 'a') {
+        targets[0] = SCEAData;
+        targetCount = 1;
+    } else if (region == 'i') {
+        targets[0] = SCEIData;
+        targetCount = 1;
+    }
+
     sendRTOSMsg("SCEX inj begin");
     digitalWriteFast(arduino::LED_BUILTIN, arduino::HIGH);
 
     for (size_t loop_counter = 0; loop_counter < SCEX_INJECTION_LOOPS; loop_counter++) {
+      for (size_t target_counter = 0; target_counter < targetCount; target_counter++) {
+        const unsigned char *scexData = targets[target_counter];
+
         for (size_t attempts_counter = 0; attempts_counter < SCEX_INJECTION_ATTEMPTS; attempts_counter++) {
             for (byte bit_counter = 0; bit_counter < 44; bit_counter++) {
-                if (!readBit(bit_counter, region == 'e' ? SCEEData : region == 'a' ? SCEAData : SCEIData)) {
+                if (!readBit(bit_counter, scexData)) {
                     pinMode(DATA, arduino::OUTPUT);
                     digitalWriteFast(DATA, arduino::LOW);
                     delayMicrosecondsDWT(SCEX_INJECTION_BITS_DELAY);
@@ -419,6 +450,7 @@ void injectSCEXLoop() {
 
         // HC-05 waits for a bit of silence (pin low) before it begins decoding
         vTaskDelay(pdMS_TO_TICKS(pu22mode ? SCEX_INJECTION_LOOP_DELAY_PU22 : SCEX_INJECTION_LOOP_DELAY_OLDCROW));
+      }
     }
 
     if (!pu22mode) {
