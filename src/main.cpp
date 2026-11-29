@@ -576,7 +576,17 @@ static void ThreadInjectSCEX(void*) {
                 haveLatency = false;
             }
         } else {
-            // Nothing to do: sleep until the wobble task notifies us.
+            // Nothing to do. Notifications that arrived while we were injecting
+            // are stale: discard them, or the sleep below would return at once
+            // and report a wrong wake latency.
+            ulTaskNotifyTake(pdTRUE, 0);
+            // The wobble task sets the flag BEFORE it notifies. If it was set
+            // again after the check above, run again; if not, any later
+            // notification is new and wakes the sleep below.
+            if (scexAllowed) {
+                continue;
+            }
+            // Sleep until the wobble task notifies us.
             ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
             wakeCycles = ARM_DWT_CYCCNT - scexNotifyCycles;
             haveLatency = true;
