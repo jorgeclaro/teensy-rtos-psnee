@@ -23,16 +23,16 @@ Includes PSOne PAL BIOS Patch
 
 ## Region
 
-The firmware injects the PAL (SCEE) code by default. To use another region, add one flag to `build_flags` of your environment in `platformio.ini`:
+By default the firmware injects all three regions (SCEE, SCEA and SCEI), one after the other. To inject one region only, add one flag to `build_flags` of your environment in `platformio.ini`:
 
 | Flag | Region |
 | --- | --- |
-| *(none)* | PAL (SCEE) |
+| *(none)* | universal: all three, one after the other |
+| `-DSCEX_PAL` | PAL (SCEE) |
 | `-DSCEX_NTSC_U` | NTSC-U (SCEA) |
 | `-DSCEX_NTSC_J` | NTSC-J (SCEI) |
-| `-DSCEX_UNIVERSAL` | all three, one after the other |
 
-For example: `build_flags = -Wformat=1 -DUSB_SERIAL -DTEENSY_OPT_FASTER_LTO -DSCEX_UNIVERSAL`
+For example: `build_flags = -Wformat=1 -DUSB_SERIAL -DTEENSY_OPT_FASTER_LTO -DSCEX_PAL`
 
 Universal mode takes longer than a single region, because it injects each region in turn.
 

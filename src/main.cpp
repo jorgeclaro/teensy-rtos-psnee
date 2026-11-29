@@ -45,18 +45,19 @@ static const unsigned char SCEEData[] = {0b01011001, 0b11001001, 0b01001011, 0b0
 static const unsigned char SCEAData[] = {0b01011001, 0b11001001, 0b01001011, 0b01011101, 0b11111010, 0b00000010};
 static const unsigned char SCEIData[] = {0b01011001, 0b11001001, 0b01001011, 0b01011101, 0b11011010, 0b00000010};
 
-// Target region. Default PAL (SCEE). Pick another with one build flag:
+// Target region. Default is universal: all three regions, one after the other.
+// Pick one region with a build flag:
+//   -DSCEX_PAL         PAL (SCEE)
 //   -DSCEX_NTSC_U      NTSC-U (SCEA)
 //   -DSCEX_NTSC_J      NTSC-J (SCEI)
-//   -DSCEX_UNIVERSAL   all three, one after the other
-#if defined(SCEX_UNIVERSAL)
-#define SCEX_REGION 'u'
+#if defined(SCEX_PAL)
+#define SCEX_REGION 'e'
 #elif defined(SCEX_NTSC_U)
 #define SCEX_REGION 'a'
 #elif defined(SCEX_NTSC_J)
 #define SCEX_REGION 'i'
 #else
-#define SCEX_REGION 'e'
+#define SCEX_REGION 'u'
 #endif
 static const char region = SCEX_REGION;
 
