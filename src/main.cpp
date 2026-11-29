@@ -27,6 +27,7 @@
 #define SCEX_INJECTION_BITS_DELAY 4000                  // Bit delay for SCEX injection (3950 ~ 4100 microseconds)
 #define SCEX_INJECTION_LOOP_DELAY_PU22 90               // Loop delay for PU-22+ in milliseconds (80 ~ 100)
 #define SCEX_INJECTION_LOOP_DELAY_OLDCROW 72            // Loop delay for Oldcrow in milliseconds (72)
+#define SCEX_INJECTION_WFCK_PULSES 30                   // PU-22+: WFCK pulses per SCEX bit (30, about 4.1 ms at 7.3 kHz)
 #define SCEX_INJECTION_LOOPS 2                          // Number of SCEX injection loops (2 to cover all boards)
 #define SCEX_INJECTION_ATTEMPTS 3                       // Number of SCEX injection attempts (3 to cover all boards)
 #define BOARD_DETECTION_SAMPLE_PERIOD 1000              // Sample period for board detection in milliseconds (1000)
@@ -395,6 +396,43 @@ SUBQDriveDataPoint parseSUBQPacket(byte *scbuf_ptr) {
     return p;
 }
 
+// Wait until GATE_WFCK is at the given level. Returns false if it does not get
+// there within about 1 ms (the WFCK period is about 140 us), so a lost clock
+// cannot hang the task.
+static bool waitGateWfck(bool level) {
+    const uint32_t timeoutCycles = F_CPU / 1000;
+    uint32_t start = ARM_DWT_CYCCNT;
+
+    while ((digitalReadFast(GATE_WFCK) != 0) != level) {
+        if ((ARM_DWT_CYCCNT - start) > timeoutCycles) {
+            return false;
+        }
+    }
+    return true;
+}
+
+// PU-22 and later: one SCEX bit lasts a fixed number of WFCK pulses, so the bit
+// edges follow the console clock. DATA goes low on each falling edge. On the
+// rising edge it goes high again, but only for a 1 bit.
+static bool injectBitPu22(bool bit) {
+    pinMode(DATA, arduino::OUTPUT);
+
+    for (uint8_t count = 0; count < SCEX_INJECTION_WFCK_PULSES; count++) {
+        if (!waitGateWfck(false)) {
+            return false;
+        }
+        digitalWriteFast(DATA, arduino::LOW);
+
+        if (!waitGateWfck(true)) {
+            return false;
+        }
+        if (bit) {
+            digitalWriteFast(DATA, arduino::HIGH);
+        }
+    }
+    return true;
+}
+
 void injectSCEXLoop() {
     boolean pu22mode = false;
 
@@ -420,27 +458,28 @@ void injectSCEXLoop() {
     sendRTOSMsg("SCEX inj begin");
     digitalWriteFast(arduino::LED_BUILTIN, arduino::HIGH);
 
-    for (size_t loop_counter = 0; loop_counter < SCEX_INJECTION_LOOPS; loop_counter++) {
-      for (size_t target_counter = 0; target_counter < targetCount; target_counter++) {
+    bool wfckLost = false;
+
+    for (size_t loop_counter = 0; loop_counter < SCEX_INJECTION_LOOPS && !wfckLost; loop_counter++) {
+      for (size_t target_counter = 0; target_counter < targetCount && !wfckLost; target_counter++) {
         const unsigned char *scexData = targets[target_counter];
 
-        for (size_t attempts_counter = 0; attempts_counter < SCEX_INJECTION_ATTEMPTS; attempts_counter++) {
+        for (size_t attempts_counter = 0; attempts_counter < SCEX_INJECTION_ATTEMPTS && !wfckLost; attempts_counter++) {
             for (byte bit_counter = 0; bit_counter < 44; bit_counter++) {
-                if (!readBit(bit_counter, scexData)) {
+                bool bit = readBit(bit_counter, scexData);
+
+                if (pu22mode) {
+                    if (!injectBitPu22(bit)) {
+                        wfckLost = true;
+                        break;
+                    }
+                } else if (!bit) {
                     pinMode(DATA, arduino::OUTPUT);
                     digitalWriteFast(DATA, arduino::LOW);
                     delayMicrosecondsDWT(SCEX_INJECTION_BITS_DELAY);
                 } else {
-                    if (pu22mode) {
-                        pinMode(DATA, arduino::OUTPUT);
-                        uint32_t startCycles = ARM_DWT_CYCCNT;  // Capture start cycle count
-                        do {
-                            digitalWriteFast(DATA, digitalReadFast(GATE_WFCK));
-                        } while ((ARM_DWT_CYCCNT - startCycles) < (F_CPU / 1000000) * SCEX_INJECTION_BITS_DELAY);
-                    } else {
-                        pinMode(DATA, arduino::INPUT);
-                        delayMicrosecondsDWT(SCEX_INJECTION_BITS_DELAY);
-                    }
+                    pinMode(DATA, arduino::INPUT);
+                    delayMicrosecondsDWT(SCEX_INJECTION_BITS_DELAY);
                 }
             }
 
@@ -448,9 +487,17 @@ void injectSCEXLoop() {
             digitalWriteFast(DATA, arduino::LOW);
         }
 
+        if (wfckLost) {
+            break;
+        }
+
         // HC-05 waits for a bit of silence (pin low) before it begins decoding
         vTaskDelay(pdMS_TO_TICKS(pu22mode ? SCEX_INJECTION_LOOP_DELAY_PU22 : SCEX_INJECTION_LOOP_DELAY_OLDCROW));
       }
+    }
+
+    if (wfckLost) {
+        sendRTOSMsg("WFCK lost, injection aborted");
     }
 
     if (!pu22mode) {
