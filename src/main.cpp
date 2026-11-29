@@ -164,15 +164,24 @@ void patchBios() {
 
         TickType_t now = xTaskGetTickCount();
 
+        bool timedOut = false;
+
         while (!digitalReadFast(BIOS_A18)) {
             if ((xTaskGetTickCount() - now) > pdMS_TO_TICKS(BIOS_PATCH_TIMEOUT)) {
-                pulseFound = false;
+                timedOut = true;
                 break;
             }
         }
 
+        if (timedOut) {
+            // Do not patch blind: without the pulse the timing is unknown.
+            sendRTOSMsg("Stage 1 A18 intro pulse timed out");
+            pulseFound = false;
+            continue;
+        }
+
         pulseFound = true;
-        
+
         sendRTOSMsg("Stage 1 A18 intro pulse found");
 
         vTaskDelay(pdMS_TO_TICKS(BIOS_PATCH_STAGE1_DELAY));
